@@ -5,8 +5,8 @@
         {
             "name": "xiao-esp32s3-walle",
             "build_options": {
-                "camera_hmirror": true,
-                "camera_vflip": true
+                "camera_hmirror": false,
+                "camera_vflip": false
             },
             "sdkconfig_append": [
                 "CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y",
