@@ -56,6 +56,36 @@ jobs:
 
           """
           src.write_text(text.replace(anchor, limit + anchor))
+          # 4) send a 400x300 photo (800x600 ran out of memory while encoding JPEG)
+          vid = pathlib.Path("main/boards/common/esp_video.cc")
+          v = vid.read_text()
+          call = "        bool ok = image_to_jpeg_cb(\n            frame_.data, frame_.len, w, h, enc_fmt, 80,"
+          done = "            jpeg_queue);\n\n        if (!ok) {"
+          assert v.count(call) == 1 and v.count(done) == 1, "source changed: photo patch not applied"
+          shrink = """        uint8_t* src = frame_.data;
+                  size_t src_len = frame_.len;
+                  uint16_t* small = nullptr;
+                  if (enc_fmt == V4L2_PIX_FMT_RGB565 && w >= 640) {
+                      const uint16_t sw = w / 2, sh = h / 2;
+                      small = (uint16_t*)heap_caps_aligned_alloc(16, sw * sh * 2,
+                                                                 MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                      if (small != nullptr) {
+                          const uint16_t* in = (const uint16_t*)frame_.data;
+                          for (int y = 0; y < sh; y++) {
+                              for (int x = 0; x < sw; x++) {
+                                  small[y * sw + x] = in[(y * 2) * w + x * 2];
+                              }
+                          }
+                          src = (uint8_t*)small;
+                          src_len = sw * sh * 2;
+                          w = sw;
+                          h = sh;
+                      }
+                  }
+          """
+          v = v.replace(call, shrink + call.replace("frame_.data, frame_.len", "src, src_len"))
+          v = v.replace(done, "            jpeg_queue);\n        heap_caps_free(small);\n\n        if (!ok) {")
+          vid.write_text(v)
           print("patched:", opts)
           PY
           python3 patch.py
