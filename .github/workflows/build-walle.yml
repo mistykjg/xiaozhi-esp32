@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Patch camera and volume
+      - name: Patch camera
         shell: bash
         run: |
           cat > patch.py <<'PY'
@@ -36,26 +36,26 @@ jobs:
           lines = [x for x in lines if not x.startswith(drop)]
           lines += ["CONFIG_CAMERA_OV5640_DVP_YUV422_800X600_10FPS=n",
                     "CONFIG_CAMERA_OV5640_DVP_RGB565_800X600_10FPS=y",
-                    "CONFIG_CAMERA_OV5640_DVP_DEFAULT_FMT_RGB565_800X600_10FPS=y"]
+                    "CONFIG_CAMERA_OV5640_DVP_DEFAULT_FMT_RGB565_800X600_10FPS=y",
+                    # camera bytes arrive swapped (rainbow colours), so swap them back
+                    "CONFIG_XIAOZHI_ENABLE_CAMERA_ENDIANNESS_SWAP=y"]
           data["builds"][0]["sdkconfig_append"] = lines
           cfg.write_text(json.dumps(data, indent=4))
 
-          # 2) limit speaker volume to 50
-          src = board / "xiao_esp32s3_walle.cc"
-          text = src.read_text()
-          anchor = "    // 0..1; drops to 0 once nothing has been written for a moment."
-          assert text.count(anchor) == 1, "source changed: volume patch not applied"
-          limit = """    static constexpr int kMaxVolume = 50;
-              void Start() override {
-                  NoAudioCodecSimplexPdm::Start();
-                  output_volume_ = std::min(output_volume_, kMaxVolume);
-              }
-              void SetOutputVolume(int volume) override {
-                  NoAudioCodecSimplexPdm::SetOutputVolume(std::min(volume, kMaxVolume));
-              }
+          # 2) turn the picture 180 degrees in software (sensor flip flags had no effect)
+          vid = pathlib.Path("main/boards/common/esp_video.cc")
+          v = vid.read_text()
+          mark = "#ifdef CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE\n#ifndef CONFIG_SOC_PPA_SUPPORTED"
+          assert v.count(mark) == 1, "source changed: rotate patch not applied"
+          turn = """            if (frame_.format == V4L2_PIX_FMT_RGB565) {
+                          uint16_t* px = (uint16_t*)frame_.data;
+                          std::reverse(px, px + (size_t)frame_.width * frame_.height);
+                      }
 
           """
-          src.write_text(text.replace(anchor, limit + anchor))
+          v = v.replace(mark, turn + mark)
+          vid.write_text("#include <algorithm>\n" + v)
+
           # 4) send a 400x300 photo (800x600 ran out of memory while encoding JPEG)
           vid = pathlib.Path("main/boards/common/esp_video.cc")
           v = vid.read_text()
@@ -97,7 +97,9 @@ jobs:
           python scripts/build.py xiao-esp32s3-walle --language ko-KR --wake-word wn9_jarvis_tts
 
       - name: Check camera format
-        run: grep -q "define CONFIG_CAMERA_OV5640_DVP_IF_FORMAT_INDEX_DEFAULT 1" build/config/sdkconfig.h
+        run: |
+          grep -q "define CONFIG_CAMERA_OV5640_DVP_IF_FORMAT_INDEX_DEFAULT 1" build/config/sdkconfig.h
+          grep -q "define CONFIG_XIAOZHI_ENABLE_CAMERA_ENDIANNESS_SWAP 1" build/config/sdkconfig.h
 
       - uses: actions/upload-artifact@v7
         with:
