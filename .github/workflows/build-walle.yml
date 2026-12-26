@@ -47,12 +47,26 @@ jobs:
           v = vid.read_text()
           mark = "#ifdef CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE\n#ifndef CONFIG_SOC_PPA_SUPPORTED"
           assert v.count(mark) == 1, "source changed: rotate patch not applied"
+          # colour tuning (percent): raise GREEN if still purple, lower it if greenish
+          GREEN, SATURATION = 112, 140
           turn = """            if (frame_.format == V4L2_PIX_FMT_RGB565) {
                           uint16_t* px = (uint16_t*)frame_.data;
-                          std::reverse(px, px + (size_t)frame_.width * frame_.height);
+                          const size_t count = (size_t)frame_.width * frame_.height;
+                          std::reverse(px, px + count);
+                          for (size_t n = 0; n < count; n++) {
+                              int r = ((px[n] >> 11) & 31) * 255 / 31;
+                              int g = ((px[n] >> 5) & 63) * 255 / 63;
+                              int b = (px[n] & 31) * 255 / 31;
+                              g = std::min(255, g * @GREEN@ / 100);
+                              const int y = (r * 77 + g * 150 + b * 29) >> 8;
+                              r = std::max(0, std::min(255, y + (r - y) * @SAT@ / 100));
+                              g = std::max(0, std::min(255, y + (g - y) * @SAT@ / 100));
+                              b = std::max(0, std::min(255, y + (b - y) * @SAT@ / 100));
+                              px[n] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+                          }
                       }
 
-          """
+          """.replace("@GREEN@", str(GREEN)).replace("@SAT@", str(SATURATION))
           v = v.replace(mark, turn + mark)
           vid.write_text("#include <algorithm>\n" + v)
 
